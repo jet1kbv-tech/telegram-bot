@@ -66,8 +66,10 @@ from bot.handlers.afisha import (
     afisha_edit_menu_keyboard,
     apply_afisha_delete,
     apply_afisha_status_update,
+    configure_afisha_handlers,
     edit_afisha_date,
     edit_afisha_time,
+    edit_afisha_title,
     get_actual_afisha_items,
 )
 from bot.handlers.calendar import (
@@ -112,6 +114,7 @@ from bot.states import (
     ADDING_EVENT_TITLE,
     EDITING_AFISHA_DATE,
     EDITING_AFISHA_TIME,
+    EDITING_AFISHA_TITLE,
     ADDING_FILM_COMMENT,
     ADDING_FILM_TITLE,
     ADDING_LEISURE_COMMENT,
@@ -467,7 +470,7 @@ async def notify_other_user_about_afisha_item(context: ContextTypes.DEFAULT_TYPE
 async def check_afisha_notifications(context: ContextTypes.DEFAULT_TYPE) -> None:
     data = storage.load()
     now = datetime.now()
-    changed = False
+    flag_updates: list[tuple[str | None, dict[str, Any], str, bool]] = []
     user_chats = data.get("meta", {}).get("user_chats", {})
 
     for event in data.get("afisha", []):
@@ -501,8 +504,7 @@ async def check_afisha_notifications(context: ContextTypes.DEFAULT_TYPE) -> None
                     await context.bot.send_message(chat_id=chat_id, text=text)
                 except TelegramError:
                     logger.exception("Не удалось отправить утреннее напоминание для %s", username)
-            event["notified_morning"] = True
-            changed = True
+            flag_updates.append((None, event, "notified_morning", True))
 
         if event_dt <= now:
             continue
@@ -510,8 +512,7 @@ async def check_afisha_notifications(context: ContextTypes.DEFAULT_TYPE) -> None
         minutes_left = (event_dt - now).total_seconds() / 60
         if not (NOTIFY_LOOKAHEAD_MIN <= minutes_left <= NOTIFY_LOOKAHEAD_MAX):
             if minutes_left > NOTIFY_LOOKAHEAD_MAX and event.get("notified_24h"):
-                event["notified_24h"] = False
-                changed = True
+                flag_updates.append((None, event, "notified_24h", False))
             continue
 
         if event.get("notified_24h"):
@@ -538,8 +539,7 @@ async def check_afisha_notifications(context: ContextTypes.DEFAULT_TYPE) -> None
             except TelegramError:
                 logger.exception("Не удалось отправить напоминание для %s", username)
 
-        event["notified_24h"] = True
-        changed = True
+        flag_updates.append((None, event, "notified_24h", True))
 
     for owner in ("vova", "sasha"):
         for event in data.get("calendars", {}).get(owner, []):
@@ -554,8 +554,7 @@ async def check_afisha_notifications(context: ContextTypes.DEFAULT_TYPE) -> None
             minutes_left = (event_dt - now).total_seconds() / 60
             if not (NOTIFY_LOOKAHEAD_MIN <= minutes_left <= NOTIFY_LOOKAHEAD_MAX):
                 if minutes_left > NOTIFY_LOOKAHEAD_MAX and event.get("notified_24h"):
-                    event["notified_24h"] = False
-                    changed = True
+                    flag_updates.append((owner, event, "notified_24h", False))
                 continue
 
             if event.get("notified_24h"):
@@ -581,11 +580,19 @@ async def check_afisha_notifications(context: ContextTypes.DEFAULT_TYPE) -> None
             except TelegramError:
                 logger.exception("Не удалось отправить календарное напоминание для %s", username)
 
-            event["notified_24h"] = True
-            changed = True
+            flag_updates.append((owner, event, "notified_24h", True))
 
-    if changed:
-        storage.save(data)
+    def persist_flags(latest: dict[str, Any]) -> None:
+        # A user can edit an event while Telegram is delivering its reminder.
+        for owner, original, flag, value in flag_updates:
+            items = latest["afisha"] if owner is None else latest["calendars"][owner]
+            current = find_item(items, original["id"])
+            schedule = ("date", "time", "status") if owner is None else ("date", "start_time", "source")
+            if current and all(current.get(key) == original.get(key) for key in schedule):
+                current[flag] = value
+
+    if flag_updates:
+        storage.update(persist_flags)
 
 
 async def check_birthday_reminders(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -820,6 +827,11 @@ async def section_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             return SECTION
         context.user_data["editing_afisha_item_id"] = item_id
         context.user_data["editing_afisha_page"] = page
+        if field == "title":
+            context.user_data["editing_afisha_original_title"] = item["title"]
+            await safe_edit_message(query, f"Текущее название: {item['title']}\n\n"
+                                           "Отправь новое название или /cancel для отмены.")
+            return EDITING_AFISHA_TITLE
         if field == "date":
             await safe_edit_message(query, f"{build_item_text('afisha', item)}\n\nОтправь новую дату в формате ГГГГ-ММ-ДД:")
             return EDITING_AFISHA_DATE
@@ -1005,6 +1017,8 @@ def build_app() -> Application:
 
     app = Application.builder().token(token).build()
     configure_common_handlers(main_menu_keyboard=main_menu_keyboard, safe_edit_message=safe_edit_message)
+    configure_afisha_handlers(build_item_text=build_item_text, item_keyboard=item_keyboard,
+                             notify_other_user_about_afisha_item=notify_other_user_about_afisha_item)
     configure_backlog_handlers(build_item_text=build_item_text, item_keyboard=item_keyboard)
     configure_films_handlers(
         safe_edit_message=safe_edit_message,
@@ -1067,6 +1081,7 @@ def build_app() -> Application:
             ADDING_EVENT_END_DATE: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_event_end_date)],
             ADDING_EVENT_END_TIME: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_event_end_time)],
             ADDING_EVENT_LINK: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_event_link)],
+            EDITING_AFISHA_TITLE: [MessageHandler(filters.UpdateType.MESSAGE & ~filters.COMMAND, edit_afisha_title)],
             EDITING_AFISHA_DATE: [MessageHandler(filters.TEXT & ~filters.COMMAND, edit_afisha_date)],
             EDITING_AFISHA_TIME: [MessageHandler(filters.TEXT & ~filters.COMMAND, edit_afisha_time)],
         },

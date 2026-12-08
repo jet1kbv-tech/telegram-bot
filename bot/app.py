@@ -40,6 +40,7 @@ from bot.handlers.afisha import (
     configure_afisha_handlers,
     edit_afisha_date,
     edit_afisha_time,
+    edit_afisha_title,
 )
 from bot.handlers.backlog import add_backlog_description, add_backlog_title, configure_backlog_handlers
 from bot.handlers.calendar import (
@@ -149,6 +150,7 @@ from bot.states import (
     ADDING_EVENT_TITLE,
     EDITING_AFISHA_DATE,
     EDITING_AFISHA_TIME,
+    EDITING_AFISHA_TITLE,
     ADDING_FILM_COMMENT,
     ADDING_FILM_TITLE,
     ADDING_LEISURE_COMMENT,
@@ -373,10 +375,10 @@ def build_app() -> Application:
             MessageHandler(filters.TEXT & ~filters.COMMAND, handler),
         ]
 
-    def afisha_text_state(handler):
+    def afisha_text_state(handler, input_filter=filters.TEXT):
         return [
             MessageHandler(filters.Regex(rf"^{MAIN_MENU_TEXT}$"), quick_return_to_main_menu),
-            MessageHandler(filters.TEXT & ~filters.COMMAND, handler),
+            MessageHandler(input_filter & ~filters.COMMAND, handler),
         ]
 
     async def ticket_enrichment_home(update, context):
@@ -596,6 +598,7 @@ def build_app() -> Application:
             ADDING_EVENT_END_DATE: afisha_text_state(add_event_end_date),
             ADDING_EVENT_END_TIME: afisha_text_state(add_event_end_time),
             ADDING_EVENT_LINK: afisha_text_state(add_event_link),
+            EDITING_AFISHA_TITLE: afisha_text_state(edit_afisha_title, filters.UpdateType.MESSAGE),
             EDITING_AFISHA_DATE: text_state(edit_afisha_date),
             EDITING_AFISHA_TIME: text_state(edit_afisha_time),
             PLACE_ADD_NAME: text_state(add_place_name),

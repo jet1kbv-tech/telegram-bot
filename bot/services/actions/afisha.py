@@ -1,9 +1,24 @@
 from __future__ import annotations
 
 from typing import Any
+from unicodedata import category
 
 from bot.services.afisha_calendar_sync import project_afisha_to_calendars
 from bot.storage import make_id, normalize_event, sort_events, storage
+
+
+MAX_AFISHA_TITLE_LENGTH = 300
+
+
+def validate_edited_title(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    title = value.strip()
+    if not title or len(title) > MAX_AFISHA_TITLE_LENGTH:
+        return None
+    if any(category(char) in {"Cc", "Zl", "Zp"} for char in title):
+        return None
+    return title if any(char.isprintable() and not char.isspace() for char in title) else None
 
 
 def create_afisha_event(arguments: dict[str, Any]) -> dict[str, Any]:

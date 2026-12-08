@@ -672,6 +672,7 @@ def normalize_event(item: Any) -> dict[str, Any] | None:
         if status not in AFISHA_STATUSES:
             status = "active"
         normalized = {
+            **item,  # Retain participants and other metadata outside the scheduling schema.
             "id": str(item.get("id") or make_id()),
             "title": str(item.get("title") or "Без названия"),
             "place": str(item.get("place") or ""),

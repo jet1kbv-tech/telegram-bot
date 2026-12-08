@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from bot.services.actions.afisha import validate_edited_title
 from bot.services.afisha_calendar_sync import build_afisha_projection_id, project_afisha_to_calendars, remove_afisha_from_calendars
 from bot.services.event_attachments import delete_attachments_for_event
 from bot.services.nl_intent import IntentKind
@@ -66,6 +67,12 @@ def mutate_existing(kind: IntentKind, arguments: dict[str, Any]) -> MutationResu
             if normalized is None: return MutationResult("invalid")
             item.clear(); item.update(normalized); item["notified_24h"] = False
             data["calendars"][bucket] = sort_calendar_events(items)
+        elif kind is IntentKind.UPDATE_AFISHA_EVENT and changes.keys() == {"title"}:
+            title = validate_edited_title(changes["title"])
+            if title is None:
+                return MutationResult("invalid")
+            item["title"] = title
+            project_afisha_to_calendars(data, item, title_only=True)
         else:
             candidate = {**item, **changes}
             normalized = normalize_event(candidate)

@@ -109,11 +109,16 @@ def reminder_keyboard(trip: TripContext, documents: tuple, linked_events: tuple,
 async def scan_trip_reminders(*, storage, bot, actors: dict[str, dict[str, Any]],
                               timezone: str, grace: timedelta, now: datetime,
                               weather_provider: WeatherProvider | None = None) -> dict[str, int]:
-    """Load once, isolate candidates/actors, and mark only accepted sends."""
+    """Scan one snapshot and acknowledge accepted sends against current storage."""
     data = storage.load()
     chats = data.get("meta", {}).get("user_chats", {})
     delivered = set(data.get("meta", {}).get("trip_reminder_deliveries", []))
     counts = {"candidates": 0, "sent": 0, "failed": 0, "deduped": 0}
+
+    def acknowledge(latest: dict[str, Any]) -> None:
+        markers = latest["meta"]["trip_reminder_deliveries"]
+        latest["meta"]["trip_reminder_deliveries"] = sorted(delivered.union(markers))
+
     for username, profile in actors.items():
         chat_id, actor = chats.get(username), str(profile.get("wishlist_owner") or "")
         if not chat_id or not actor:
@@ -154,9 +159,8 @@ async def scan_trip_reminders(*, storage, bot, actors: dict[str, dict[str, Any]]
                         logger.warning("trip_reminder delivery=failed")
                         continue
                     delivered.add(marker)
-                    data.setdefault("meta", {})["trip_reminder_deliveries"] = sorted(delivered)
                     try:
-                        storage.save(data)
+                        storage.update(acknowledge)
                     except Exception:
                         # The send succeeded; retain the in-cycle marker and continue. A
                         # restart may duplicate it because durable acknowledgement failed.
