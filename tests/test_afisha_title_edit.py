@@ -133,9 +133,24 @@ async def test_concurrent_title_change_is_not_overwritten(store):
     assert store.load()["afisha"][0]["title"] == "Первое"
 
 
-async def test_rename_only_existing_links_of_completed_event(store):
+def test_event_normalization_preserves_only_recognized_fields(store):
     data = store.load()
-    data["afisha"][0]["status"] = "done"
+    event = data["afisha"][0]
+    event["extra"] = "ignored"
+    store.save(data)
+    saved = store.load()["afisha"][0]
+    assert saved["participants"] == ["vova", "sasha"]
+    assert "extra" not in saved
+
+    del event["participants"]
+    store.save(data)
+    assert "participants" not in store.load()["afisha"][0]
+
+
+@pytest.mark.parametrize("status", ["active", "done"])
+async def test_rename_only_existing_calendar_links(store, status):
+    data = store.load()
+    data["afisha"][0]["status"] = status
     data["calendars"]["sasha"] = []
     data["calendars"]["vova"][0]["id"] = "legacy-projection"
     store.save(data)

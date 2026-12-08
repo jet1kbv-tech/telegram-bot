@@ -45,8 +45,7 @@ def project_afisha_to_calendars(data: dict[str, Any], afisha_event: dict[str, An
                       (item.get("source") == "afisha" and item.get("source_id") == source_id)]
             for item in linked:
                 item["title"] = title
-            if linked or afisha_event.get("status") != "active":
-                continue
+            continue
 
         projection = {
             "id": projection_id,
