@@ -54,6 +54,7 @@ from bot.handlers.films import (
 )
 from bot.handlers.film_operations import clear_film_reaction, delete_film, set_film_reaction, set_film_status
 from bot.handlers.leisure import add_leisure_comment, add_leisure_title, configure_leisure_handlers
+from bot.services.event_titles import title_edit_prompt
 from bot.handlers.afisha import (
     afisha_empty_list_keyboard,
     add_event_date,
@@ -81,6 +82,7 @@ from bot.handlers.calendar import (
     configure_calendar_handlers,
     edit_calendar_date,
     edit_calendar_time,
+    edit_calendar_title,
     handle_calendar_edit_field,
     handle_calendar_edit_start,
     handle_calendar_delete,
@@ -105,6 +107,7 @@ from bot.states import (
     ADDING_CALENDAR_EVENT_TITLE,
     EDITING_CALENDAR_DATE,
     EDITING_CALENDAR_TIME,
+    EDITING_CALENDAR_TITLE,
     ADDING_EVENT_DATE,
     ADDING_EVENT_END_DATE,
     ADDING_EVENT_END_TIME,
@@ -829,8 +832,7 @@ async def section_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         context.user_data["editing_afisha_page"] = page
         if field == "title":
             context.user_data["editing_afisha_original_title"] = item["title"]
-            await safe_edit_message(query, f"Текущее название: {item['title']}\n\n"
-                                           "Отправь новое название или /cancel для отмены.")
+            await safe_edit_message(query, title_edit_prompt(item["title"]))
             return EDITING_AFISHA_TITLE
         if field == "date":
             await safe_edit_message(query, f"{build_item_text('afisha', item)}\n\nОтправь новую дату в формате ГГГГ-ММ-ДД:")
@@ -1082,6 +1084,7 @@ def build_app() -> Application:
             ADDING_EVENT_END_TIME: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_event_end_time)],
             ADDING_EVENT_LINK: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_event_link)],
             EDITING_AFISHA_TITLE: [MessageHandler(filters.UpdateType.MESSAGE & ~filters.COMMAND, edit_afisha_title)],
+            EDITING_CALENDAR_TITLE: [MessageHandler(filters.UpdateType.MESSAGE & ~filters.COMMAND, edit_calendar_title)],
             EDITING_AFISHA_DATE: [MessageHandler(filters.TEXT & ~filters.COMMAND, edit_afisha_date)],
             EDITING_AFISHA_TIME: [MessageHandler(filters.TEXT & ~filters.COMMAND, edit_afisha_time)],
         },

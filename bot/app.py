@@ -52,6 +52,7 @@ from bot.handlers.calendar import (
     configure_calendar_handlers,
     edit_calendar_date,
     edit_calendar_time,
+    edit_calendar_title,
 )
 from bot.handlers.common import back_to_main, cancel, configure_common_handlers, noop, quick_return_to_main_menu, start, whoami
 from bot.handlers.upcoming import configure_upcoming_handlers, upcoming_callback
@@ -141,6 +142,7 @@ from bot.states import (
     ADDING_CALENDAR_EVENT_TITLE,
     EDITING_CALENDAR_DATE,
     EDITING_CALENDAR_TIME,
+    EDITING_CALENDAR_TITLE,
     ADDING_EVENT_DATE,
     ADDING_EVENT_END_DATE,
     ADDING_EVENT_END_TIME,
@@ -599,6 +601,7 @@ def build_app() -> Application:
             ADDING_EVENT_END_TIME: afisha_text_state(add_event_end_time),
             ADDING_EVENT_LINK: afisha_text_state(add_event_link),
             EDITING_AFISHA_TITLE: afisha_text_state(edit_afisha_title, filters.UpdateType.MESSAGE),
+            EDITING_CALENDAR_TITLE: afisha_text_state(edit_calendar_title, filters.UpdateType.MESSAGE),
             EDITING_AFISHA_DATE: text_state(edit_afisha_date),
             EDITING_AFISHA_TIME: text_state(edit_afisha_time),
             PLACE_ADD_NAME: text_state(add_place_name),

@@ -14,6 +14,7 @@ from bot.states import (
     ADDING_CALENDAR_EVENT_TITLE,
     EDITING_CALENDAR_DATE,
     EDITING_CALENDAR_TIME,
+    EDITING_CALENDAR_TITLE,
     MENU,
     SECTION,
 )
@@ -28,7 +29,10 @@ from bot.storage import (
     storage,
 )
 from bot.services.event_lifetime import is_event_effectively_actual
-from bot.utils import ensure_access, normalize_entity_title, owner_label, paginate_items, remember_current_chat
+from bot.services.event_titles import INVALID_TITLE_MESSAGE, title_edit_prompt
+from bot.services.actions.existing import mutate_existing
+from bot.services.nl_intent import IntentKind
+from bot.utils import get_wishlist_owner_by_user, ensure_access, normalize_entity_title, owner_label, paginate_items, remember_current_chat
 from bot.services.actions.calendar import create_personal_calendar_event
 
 _safe_edit_message: Callable[..., Awaitable[None]] | None = None
@@ -128,6 +132,8 @@ def build_calendar_event_text(item: dict[str, Any]) -> str:
     ]
     if item.get("comment"):
         lines.append(f"Комментарий: {item['comment']}")
+    if item.get("source") == "afisha":
+        lines.extend(["", "Событие из Афиши. Дату и время можно изменить в Афише."])
     return "\n".join(lines)
 
 
@@ -151,9 +157,14 @@ def calendar_event_readonly_keyboard(owner: str, source_id: str, page: int) -> I
     return InlineKeyboardMarkup(rows)
 
 
-def calendar_edit_menu_keyboard(owner: str, item_id: str, page: int) -> InlineKeyboardMarkup:
+def calendar_title_button(owner: str, item_id: str, page: int) -> InlineKeyboardButton:
+    return InlineKeyboardButton("✏️ Изменить название", callback_data=f"cal_edit_field|{owner}|{item_id}|title|{page}")
+
+
+def calendar_edit_menu_keyboard(owner: str, item_id: str, page: int, *, can_rename: bool) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
+            *([[calendar_title_button(owner, item_id, page)]] if can_rename else []),
             [InlineKeyboardButton("📅 Изменить дату", callback_data=f"cal_edit_field|{owner}|{item_id}|date|{page}")],
             [InlineKeyboardButton("🕒 Изменить время", callback_data=f"cal_edit_field|{owner}|{item_id}|time|{page}")],
             [InlineKeyboardButton("⬅️ К событию", callback_data=f"cal_view|{owner}|{item_id}|{page}")],
@@ -166,6 +177,7 @@ def calendar_event_keyboard_for_item(owner: str, item: dict[str, Any], page: int
                                      actor_key: str | None = None, data: dict[str, Any] | None = None) -> InlineKeyboardMarkup:
     if item.get("source") == "afisha":
         base = calendar_event_readonly_keyboard(owner, str(item.get("source_id") or ""), page)
+        base = InlineKeyboardMarkup([[calendar_title_button(owner, item["id"], page)], *base.inline_keyboard])
         parent_type, parent_id = "afisha", str(item.get("source_id") or "")
         source_kind = "p"
     else:
@@ -225,9 +237,6 @@ async def show_calendar_owner_item(update: Update, owner: str, item_id: str, pag
         )
         return SECTION
     text = build_calendar_event_text(item)
-    if item.get("source") == "afisha":
-        text += "\n\nЭто событие из Афиши и доступно только для чтения в Календаре."
-    from bot.utils import get_wishlist_owner_by_user
     actor_key = get_wishlist_owner_by_user(update)
     await safe_edit_message(query, text, reply_markup=calendar_event_keyboard_for_item(owner, item, page, actor_key, data))
     return SECTION
@@ -249,7 +258,7 @@ async def handle_calendar_edit_start(update: Update, owner: str, item_id: str, p
     if item.get("source") == "afisha":
         await safe_edit_message(
             query,
-            f"{build_calendar_event_text(item)}\n\nЭто событие из Афиши и доступно только для чтения в Календаре.",
+            build_calendar_event_text(item),
             reply_markup=calendar_event_readonly_keyboard(owner, str(item.get("source_id") or ""), page),
         )
         return SECTION
@@ -257,7 +266,7 @@ async def handle_calendar_edit_start(update: Update, owner: str, item_id: str, p
     await safe_edit_message(
         query,
         f"{build_calendar_event_text(item)}\n\nВыбери, что изменить:",
-        reply_markup=calendar_edit_menu_keyboard(owner, item_id, page),
+        reply_markup=calendar_edit_menu_keyboard(owner, item_id, page, can_rename=get_wishlist_owner_by_user(update) == owner == item["owner"]),
     )
     return SECTION
 
@@ -275,10 +284,26 @@ async def handle_calendar_edit_field(update: Update, context: ContextTypes.DEFAU
         )
         return SECTION
 
+    if field == "title":
+        linked = item.get("source") == "afisha"
+        if not linked and not (get_wishlist_owner_by_user(update) == owner == item["owner"]):
+            await safe_edit_message(query, "Нет доступа.")
+            return SECTION
+        target = find_item(data["afisha"], item["source_id"]) if linked else item
+        if target is None:
+            await safe_edit_message(query, "Событие из Афиши не найдено.")
+            return SECTION
+        context.user_data["calendar_title_edit"] = {
+            "owner": owner, "id": item_id, "page": page, "canonical_title": target["title"],
+            "expected": {key: item[key] for key in ("owner", "title", "source", "source_id")},
+        }
+        await safe_edit_message(query, title_edit_prompt(target["title"]))
+        return EDITING_CALENDAR_TITLE
+
     if item.get("source") == "afisha":
         await safe_edit_message(
             query,
-            f"{build_calendar_event_text(item)}\n\nЭто событие из Афиши и доступно только для чтения в Календаре.",
+            build_calendar_event_text(item),
             reply_markup=calendar_event_readonly_keyboard(owner, str(item.get("source_id") or ""), page),
         )
         return SECTION
@@ -296,7 +321,7 @@ async def handle_calendar_edit_field(update: Update, context: ContextTypes.DEFAU
     await safe_edit_message(
         query,
         "Не удалось понять, какое поле нужно изменить.",
-        reply_markup=calendar_edit_menu_keyboard(owner, item_id, page),
+        reply_markup=calendar_edit_menu_keyboard(owner, item_id, page, can_rename=get_wishlist_owner_by_user(update) == owner == item["owner"]),
     )
     return SECTION
 
@@ -316,7 +341,7 @@ async def handle_calendar_delete_confirm(update: Update, owner: str, item_id: st
     if item.get("source") == "afisha":
         await safe_edit_message(
             query,
-            f"{build_calendar_event_text(item)}\n\nЭто событие из Афиши и доступно только для чтения в Календаре.",
+            build_calendar_event_text(item),
             reply_markup=calendar_event_readonly_keyboard(owner, str(item.get("source_id") or ""), page),
         )
         return SECTION
@@ -347,7 +372,7 @@ async def handle_calendar_delete(update: Update, owner: str, item_id: str, reque
     if item.get("source") == "afisha":
         await safe_edit_message(
             query,
-            f"{build_calendar_event_text(item)}\n\nЭто событие из Афиши и доступно только для чтения в Календаре.",
+            build_calendar_event_text(item),
             reply_markup=calendar_event_readonly_keyboard(owner, str(item.get("source_id") or ""), requested_page),
         )
         return SECTION
@@ -356,6 +381,38 @@ async def handle_calendar_delete(update: Update, owner: str, item_id: str, reque
     delete_item_by_id(items, item_id)
     storage.save(data)
     return await show_calendar_owner(update, owner, requested_page)
+
+
+async def edit_calendar_title(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if not await ensure_access(update):
+        return ConversationHandler.END
+    edit = context.user_data.get("calendar_title_edit")
+    if not edit:
+        await update.message.reply_text("Открой редактирование ещё раз.")
+        return SECTION
+    owner = edit["owner"]
+    actor = get_wishlist_owner_by_user(update)
+    if edit["expected"]["source"] != "afisha" and actor != owner:
+        context.user_data.pop("calendar_title_edit")
+        await update.message.reply_text("Нет доступа.")
+        return SECTION
+    result = mutate_existing(IntentKind.UPDATE_CALENDAR_EVENT, {
+        "_id": edit["id"], "_bucket": owner, "_expected": edit["expected"],
+        "_canonical_title": edit["canonical_title"], "_changes": {"title": update.message.text},
+    })
+    if result.status == "invalid":
+        await update.message.reply_text(INVALID_TITLE_MESSAGE)
+        return EDITING_CALENDAR_TITLE
+    context.user_data.pop("calendar_title_edit")
+    if result.item is None:
+        text = "Событие уже изменилось. Открой редактирование ещё раз." if result.status == "conflict" else "Событие не найдено."
+        await update.message.reply_text(text, reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("⬅️ К списку", callback_data=f"cal_list|{owner}|{edit['page']}")]
+        ]))
+    else:
+        await update.message.reply_text(build_calendar_event_text(result.item),
+            reply_markup=calendar_event_keyboard_for_item(owner, result.item, edit["page"], actor))
+    return SECTION
 
 
 async def edit_calendar_date(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:

@@ -27,7 +27,8 @@ from bot.storage import find_item, normalize_event, sort_events, storage
 from bot.storage import format_event_dt
 from bot.utils import (ensure_access, get_wishlist_owner_by_user, item_status_label,
                        normalize_entity_title, remember_current_chat)
-from bot.services.actions.afisha import MAX_AFISHA_TITLE_LENGTH, create_afisha_event
+from bot.services.actions.afisha import create_afisha_event
+from bot.services.event_titles import INVALID_TITLE_MESSAGE
 from bot.services.actions.existing import mutate_existing
 from bot.services.nl_intent import IntentKind
 
@@ -136,9 +137,7 @@ async def edit_afisha_title(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         "_changes": {"title": update.message.text},
     })
     if result.status == "invalid":
-        await update.message.reply_text(
-            f"Отправь непустое название одной строкой (до {MAX_AFISHA_TITLE_LENGTH} символов) или /cancel."
-        )
+        await update.message.reply_text(INVALID_TITLE_MESSAGE)
         return EDITING_AFISHA_TITLE
 
     context.user_data.pop("editing_afisha_item_id", None)

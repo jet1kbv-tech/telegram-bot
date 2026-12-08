@@ -8,7 +8,7 @@ from telegram.ext import ConversationHandler
 
 from bot import runtime
 from bot.app import build_app
-from bot.handlers import afisha, common
+from bot.handlers import afisha, calendar, common
 from bot.services.actions import existing
 from bot.services.afisha_calendar_sync import project_afisha_to_calendars
 from bot.services.context_engine import build_context_bundle
@@ -40,12 +40,13 @@ def store(monkeypatch, tmp_path):
     data["meta"]["trip_reminder_deliveries"] = ["a" * 64]
     store.save(data)
 
-    for target in (runtime, existing, afisha):
+    for target in (runtime, existing, afisha, calendar):
         monkeypatch.setattr(target, "storage", store)
     monkeypatch.setattr("bot.storage.storage", store)
     monkeypatch.setattr("bot.utils.storage", store)
     monkeypatch.setattr(afisha, "_build_item_text", runtime.build_item_text)
     monkeypatch.setattr(afisha, "_item_keyboard", runtime.item_keyboard)
+    monkeypatch.setattr(calendar, "_safe_edit_message", runtime.safe_edit_message)
     monkeypatch.setattr(common, "_main_menu_keyboard", runtime.main_menu_keyboard)
     return store
 
@@ -246,3 +247,97 @@ def test_title_input_routing_preserves_free_text_and_cancel(monkeypatch):
     assert matching_handlers(text="Москва") == [afisha.edit_afisha_title]
     assert matching_handlers(text="/cancel", entities=[{"type": "bot_command", "offset": 0, "length": 7}]) == []
     assert any(h.callback is common.cancel and "cancel" in h.commands for h in conversation.fallbacks)
+
+
+def add_manual(store):
+    data = store.load()
+    data["calendars"]["vova"].append({
+        "id": "manual", "owner": "vova", "title": "Урок", "date": "2026-09-10", "start_time": "19:00",
+        "end_time": "20:00", "comment": "зал", "participants": ["vova"], "notified_24h": True,
+    })
+    store.save(data)
+
+
+async def open_calendar_title(context, item_id, username="wp_bvv"):
+    prompt = update(callback=f"cal_edit_field|vova|{item_id}|title|2", username=username)
+    state = await runtime.section_router(prompt, context)
+    return state, prompt.callback_query.edit_message_text.await_args.kwargs["text"]
+
+
+async def test_manual_calendar_title(store, monkeypatch):
+    add_manual(store)
+    ctx = SimpleNamespace(user_data={}, bot=AsyncMock())
+    state, prompt = await open_calendar_title(ctx, "manual")
+    assert state == calendar.EDITING_CALENDAR_TITLE and "Урок" in prompt
+    expected = store.load()
+    message = update(text="  Новый урок  ")
+    assert await calendar.edit_calendar_title(message, ctx) == calendar.SECTION
+    item = next(i for i in expected["calendars"]["vova"] if i["id"] == "manual")
+    item["title"] = "Новый урок"
+    assert item["participants"] == ["vova"]
+    assert store.load() == expected
+    assert message.message.reply_text.await_args.args == (calendar.build_calendar_event_text(item),)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls):
+            return datetime(2026, 9, 9, 19)
+
+    monkeypatch.setattr(runtime, "datetime", Clock)
+    await runtime.check_afisha_notifications(ctx)
+    ctx.bot.send_message.assert_not_awaited()
+
+
+async def test_calendar_permissions_and_cancel(store):
+    add_manual(store)
+    ctx = SimpleNamespace(user_data={})
+    state, _ = await open_calendar_title(ctx, "manual", "privetnormalno")
+    assert state == calendar.SECTION and not ctx.user_data
+    await open_calendar_title(ctx, "manual")
+    await calendar.edit_calendar_title(update(text="Нет", username="privetnormalno"), ctx)
+    await open_calendar_title(ctx, "manual")
+    before = store.load()
+    assert await calendar.edit_calendar_title(update(text=" "), ctx) == calendar.EDITING_CALENDAR_TITLE
+    await common.cancel(update(text="/cancel"), ctx)
+    assert not ctx.user_data and store.load() == before
+
+
+async def test_calendar_afisha_bidirectional_rename_and_conflict(store):
+    first, second = SimpleNamespace(user_data={}), SimpleNamespace(user_data={})
+    expected = store.load()
+    projection = expected["calendars"]["vova"][0]
+    await open_title(first)
+    state, prompt = await open_calendar_title(second, projection["id"])
+    assert state == calendar.EDITING_CALENDAR_TITLE and "Концерт" in prompt
+    await calendar.edit_calendar_title(update(text="Фестиваль"), second)
+    await afisha.edit_afisha_title(update(text="Устарело"), first)
+    for title in ("Фестиваль", "Театр"):
+        expected["afisha"][0]["title"] = title
+        for items in expected["calendars"].values():
+            items[0]["title"] = title
+        if title == "Театр":
+            await open_calendar_title(second, projection["id"])
+            await open_title(first)
+            await afisha.edit_afisha_title(update(text=title), first)
+            await calendar.edit_calendar_title(update(text="Устарело"), second)
+        assert store.load() == expected
+
+
+async def test_calendar_card_entry_points_and_missing_projection(store):
+    add_manual(store)
+    data = store.load()
+    data["calendars"]["sasha"] = []
+    store.save(data)
+    ctx = SimpleNamespace(user_data={})
+    projection = data["calendars"]["vova"][0]
+    for route, expected_title in [(f"cal_view|vova|{projection['id']}|2", "Концерт"),
+                                  ("cal_edit|vova|manual|2", "Урок")]:
+        card = update(callback=route)
+        await runtime.section_router(card, ctx)
+        keyboard = card.callback_query.edit_message_text.await_args.kwargs["reply_markup"]
+        button = next(b for row in keyboard.inline_keyboard for b in row if b.text == "✏️ Изменить название")
+        prompt = update(callback=button.callback_data)
+        assert await runtime.section_router(prompt, ctx) == calendar.EDITING_CALENDAR_TITLE
+        assert expected_title in prompt.callback_query.edit_message_text.await_args.kwargs["text"]
+        await calendar.edit_calendar_title(update(text="Новое"), ctx)
+    assert store.load()["calendars"]["sasha"] == []

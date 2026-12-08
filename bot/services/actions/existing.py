@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from bot.services.actions.afisha import validate_edited_title
+from bot.services.event_titles import validate_edited_title
 from bot.services.afisha_calendar_sync import build_afisha_projection_id, project_afisha_to_calendars, remove_afisha_from_calendars
 from bot.services.event_attachments import delete_attachments_for_event
 from bot.services.nl_intent import IntentKind
@@ -61,18 +61,29 @@ def mutate_existing(kind: IntentKind, arguments: dict[str, Any]) -> MutationResu
                 data["purchases"][target_bucket].append(item)
         elif kind is IntentKind.UPDATE_FILM:
             item.update(changes)
+        elif kind in {IntentKind.UPDATE_CALENDAR_EVENT, IntentKind.UPDATE_AFISHA_EVENT} and changes.keys() == {"title"}:
+            target = item
+            linked = kind is IntentKind.UPDATE_CALENDAR_EVENT and item.get("source") == "afisha"
+            if linked:
+                target = find_item(data["afisha"], item["source_id"])
+                if target is None:
+                    return MutationResult("missing")
+                if target["title"] != arguments.get("_canonical_title", expected.get("title")):
+                    return MutationResult("conflict")
+            title = validate_edited_title(changes["title"])
+            if title is None:
+                return MutationResult("invalid")
+            target["title"] = title
+            if linked or kind is IntentKind.UPDATE_AFISHA_EVENT:
+                project_afisha_to_calendars(data, target, title_only=True)
         elif kind is IntentKind.UPDATE_CALENDAR_EVENT:
+            if item.get("source") == "afisha":
+                return MutationResult("invalid")
             candidate = {**item, **changes}
             normalized = normalize_calendar_event(candidate, bucket)
             if normalized is None: return MutationResult("invalid")
             item.clear(); item.update(normalized); item["notified_24h"] = False
             data["calendars"][bucket] = sort_calendar_events(items)
-        elif kind is IntentKind.UPDATE_AFISHA_EVENT and changes.keys() == {"title"}:
-            title = validate_edited_title(changes["title"])
-            if title is None:
-                return MutationResult("invalid")
-            item["title"] = title
-            project_afisha_to_calendars(data, item, title_only=True)
         else:
             candidate = {**item, **changes}
             normalized = normalize_event(candidate)
