@@ -1,7 +1,8 @@
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -190,6 +191,7 @@ def test_controlled_parser_failure_replaces_waiting_message(error, expected):
 ])
 def test_handler_two_turn_production_follow_ups_bypass_provider(
         monkeypatch, tmp_path, first_text, first_intent, follow_text, expected):
+    monkeypatch.setattr(nl_assistant, "zoned_now", lambda zone: datetime(2026, 9, 10, 9, tzinfo=ZoneInfo(zone)))
     store = JsonStorage(tmp_path / "data.json")
     data = store.default_data()
     data["afisha"] = [

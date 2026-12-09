@@ -29,7 +29,8 @@ def _projection_end_time(afisha_event: dict[str, Any]) -> str:
     return ""
 
 
-def project_afisha_to_calendars(data: dict[str, Any], afisha_event: dict[str, Any]) -> None:
+def project_afisha_to_calendars(data: dict[str, Any], afisha_event: dict[str, Any], *,
+                                title_only: bool = False) -> None:
     source_id = str(afisha_event.get("id") or "").strip()
     if not source_id:
         return
@@ -38,10 +39,18 @@ def project_afisha_to_calendars(data: dict[str, Any], afisha_event: dict[str, An
     for owner in CALENDAR_OWNERS:
         items = calendars.setdefault(owner, [])
         projection_id = build_afisha_projection_id(source_id, owner)
+        title = str(afisha_event.get("title") or "Без названия")
+        if title_only:
+            linked = [item for item in items if item.get("id") == projection_id or
+                      (item.get("source") == "afisha" and item.get("source_id") == source_id)]
+            for item in linked:
+                item["title"] = title
+            continue
+
         projection = {
             "id": projection_id,
             "owner": owner,
-            "title": str(afisha_event.get("title") or "Без названия"),
+            "title": title,
             "date": str(afisha_event.get("date") or ""),
             "start_time": str(afisha_event.get("time") or ""),
             "end_time": _projection_end_time(afisha_event),

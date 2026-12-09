@@ -684,6 +684,8 @@ def normalize_event(item: Any) -> dict[str, Any] | None:
             "notified_24h": bool(item.get("notified_24h", False)),
             "notified_morning": bool(item.get("notified_morning", False)),
         }
+        if "participants" in item:
+            normalized["participants"] = item["participants"]
         if parse_event_dt(normalized) is None:
             return None
         start_dt = parse_event_dt(normalized)
@@ -889,6 +891,8 @@ def normalize_calendar_event(item: Any, owner: str | None = None) -> dict[str, A
         "source": source,
         "source_id": source_id,
     }
+    if "participants" in item:
+        normalized["participants"] = item["participants"]
     if parse_calendar_event_start_dt(normalized) is None:
         return None
     end_time = normalized.get("end_time") or ""

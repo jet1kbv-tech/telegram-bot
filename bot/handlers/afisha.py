@@ -14,6 +14,7 @@ from bot.states import (
     ADDING_EVENT_TITLE,
     EDITING_AFISHA_DATE,
     EDITING_AFISHA_TIME,
+    EDITING_AFISHA_TITLE,
     SECTION,
 )
 from bot.services.afisha_calendar_sync import (
@@ -27,6 +28,9 @@ from bot.storage import format_event_dt
 from bot.utils import (ensure_access, get_wishlist_owner_by_user, item_status_label,
                        normalize_entity_title, remember_current_chat)
 from bot.services.actions.afisha import create_afisha_event
+from bot.services.event_titles import INVALID_TITLE_MESSAGE
+from bot.services.actions.existing import mutate_existing
+from bot.services.nl_intent import IntentKind
 
 
 
@@ -111,12 +115,47 @@ def apply_afisha_delete(data: dict[str, Any], item: dict[str, Any]) -> None:
 def afisha_edit_menu_keyboard(item_id: str, page: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
+            [InlineKeyboardButton("✏️ Изменить название", callback_data=f"af_edit_field|{item_id}|title|{page}")],
             [InlineKeyboardButton("📅 Изменить дату", callback_data=f"af_edit_field|{item_id}|date|{page}")],
             [InlineKeyboardButton("🕒 Изменить время", callback_data=f"af_edit_field|{item_id}|time|{page}")],
             [InlineKeyboardButton("⬅️ К событию", callback_data=f"view|afisha|{item_id}|{page}")],
             [InlineKeyboardButton("🏠 В меню", callback_data="menu:main")],
         ]
     )
+
+
+async def edit_afisha_title(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if not await ensure_access(update):
+        return ConversationHandler.END
+    await remember_current_chat(update)
+    item_id = context.user_data.get("editing_afisha_item_id")
+    page = context.user_data.get("editing_afisha_page", 0)
+    result = mutate_existing(IntentKind.UPDATE_AFISHA_EVENT, {
+        "_id": item_id,
+        "_bucket": "afisha",
+        "_expected": {"title": context.user_data.get("editing_afisha_original_title")},
+        "_changes": {"title": update.message.text},
+    })
+    if result.status == "invalid":
+        await update.message.reply_text(INVALID_TITLE_MESSAGE)
+        return EDITING_AFISHA_TITLE
+
+    context.user_data.pop("editing_afisha_item_id", None)
+    context.user_data.pop("editing_afisha_page", None)
+    context.user_data.pop("editing_afisha_original_title", None)
+    if result.status == "conflict":
+        await update.message.reply_text("Название уже изменилось. Открой редактирование ещё раз.",
+                                        reply_markup=afisha_edit_menu_keyboard(item_id, page))
+    elif result.item is None:
+        await update.message.reply_text("Событие не найдено. Возможно, оно уже удалено.")
+    else:
+        build_item_text = _require_build_item_text()
+        item_keyboard = _require_item_keyboard()
+        await update.message.reply_text(
+            build_item_text("afisha", result.item),
+            reply_markup=item_keyboard("afisha", result.item, page=page, actor_key=get_wishlist_owner_by_user(update)),
+        )
+    return SECTION
 
 
 async def edit_afisha_date(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
